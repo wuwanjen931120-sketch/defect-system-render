@@ -54,7 +54,7 @@ async function exportDefectsCsv(){
       ? currentFilter
       : productSearchText;
     const safeProduct = String(productLabel || "all").replace(/[^0-9A-Za-z\u4e00-\u9fff_-]+/g, "-");
-    link.download = `defects-${safeProduct}-${new Date().toISOString().slice(0,10)}.csv`;
+    link.download = `瑕疵事件紀錄-${safeProduct}-${new Date().toISOString().slice(0,10)}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
