@@ -38,7 +38,9 @@ python final_render_api.py
 - 此副本依 defect 框中心是否落在產品框內，暫時判定 NG；需要用真實照片驗證，漏檢不等於 OK。
 - 原程式的簡易最近中心點追蹤可能換 ID，造成重複計數；未完成 ByteTrack / 追蹤穩定性驗證。
 - `final.py` 內原有 good_count / defect_count / yield_rate 算法沒有被改動；**它的本機良率可能和網頁的每件產品良率不同**，不可直接當成準確的實測良率。
-- 本版 API 傳送在辨識循環中同步發出，網路慢時可能降低辨識 FPS；如要高速上線，應改成排隊背景傳送並做好重試持久化。
+- 品質事件先寫入現場 SQLite outbox，再由背景執行緒透過 HTTPS 傳送；失敗採指數退避重試，事件 ID 固定以支援 upsert 去重。影格使用獨立單格佇列，網路慢時捨棄舊影格以免阻塞辨識；影格不是持久化資料。
+- SQLite outbox 預設建立在此資料夾的 `render_outbox.sqlite3`；可用 `RENDER_OUTBOX_DB` 指定到現場持久磁碟。請勿把資料庫檔案或 API 金鑰提交到 Git。
+- 以上是程式的非同步與重送機制；仍需在現場驗收網路中斷、重啟後補送、同一 event_id 的 GOOD→NG 更新及雲端計數去重。
 - 需要確認最新 YOLO 模型確實是 `best (9).pt`；團隊若換成其他模型請一起檢查類別名稱。
 - 類別對應請在網站產品管理設定：`correction-tape`、`eraser`；`defect` 是瑕疵區域，並不是獨立產品。
 - 不要把 `.env`、金鑰、機台登入帳密上傳 GitHub。
