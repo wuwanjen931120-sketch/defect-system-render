@@ -335,7 +335,9 @@ async function buildScopedDefectQuery(user, params = {}) {
   const products = cleanText(params.products, 1000);
   if (products) {
     const list = products.split(",").map(v => cleanText(v, 100)).filter(Boolean).slice(0, 30);
-    if (list.length) query.product = { $in: list };
+    const expanded = new Set(list);
+    for (const name of list) for (const alias of PRODUCT_NAME_QUERY_ALIASES.get(name) || []) expanded.add(alias);
+    if (list.length) query.product = { $in: [...expanded] };
   }
   const productSearch = cleanText(params.product_search, 100);
   if (productSearch) {
@@ -1033,6 +1035,31 @@ app.get("/api/site-config", auth, asyncHandler(async (req, res) => {
 }));
 
 // 每個租戶獨立的產品目錄。新增名稱不代表 YOLO 已學會辨識該產品。
+// Website-side display mapping for the class names used by the supplied YOLO project.
+// Custom tenant catalog mappings below take precedence for newly received events.
+const DEFAULT_YOLO_PRODUCT_NAMES = new Map([
+  ["correction-tape", "立可帶"],
+  ["correction-tape-ng", "立可帶"],
+  ["eraser", "橡皮擦"],
+  ["eraser-ng", "橡皮擦"]
+]);
+const PRODUCT_NAME_QUERY_ALIASES = new Map([
+  ["立可帶", ["correction-tape", "correction-tape-ng"]],
+  ["橡皮擦", ["eraser", "eraser-ng"]]
+]);
+function displayProductName(value) {
+  const raw = String(value ?? "").trim();
+  return DEFAULT_YOLO_PRODUCT_NAMES.get(raw.toLowerCase()) || raw || "未分類";
+}
+function buildProductClassMap(products = []) {
+  const classMap = new Map(DEFAULT_YOLO_PRODUCT_NAMES);
+  for (const product of products) {
+    const key = String(product?.yolo_class || "").trim().toLowerCase();
+    if (key && product?.name) classMap.set(key, product.name);
+  }
+  return classMap;
+}
+
 const productCatalogSchema = new mongoose.Schema({
   tenant_id: { type: String, required: true, index: true },
   name: { type: String, required: true, trim: true },
@@ -1386,7 +1413,7 @@ app.post("/api/device/inspection", deviceAuth, inspectionApiLimiter, asyncHandle
     { tenant_id: systemDoc.tenant_id }, { projection: { username: 1, email: 1 } }
   );
   const products = await ProductCatalog.find({ tenant_id: systemDoc.tenant_id }).lean();
-  const classMap = new Map(products.filter(p => p.yolo_class).map(p => [p.yolo_class.toLowerCase(), p.name]));
+  const classMap = buildProductClassMap(products);
   const docs = normalized.items.map(item => ({
     tenant_id: systemDoc.tenant_id,
     user_id: owner?.username || owner?.email || "unknown",
@@ -1905,7 +1932,8 @@ app.get("/api/defects", auth, asyncHandler(async (req, res) => {
   const limit = clampInt(req.query.limit, 500, 1, 1000);
   res.setHeader("X-Total-Count", String(await Defect.countDocuments(query)));
   res.setHeader("X-Page", String(page));
-  return res.json(await Defect.find(query).sort({ timestamp: -1 }).skip((page - 1) * limit).limit(limit).lean());
+  const rows = await Defect.find(query).sort({ timestamp: -1 }).skip((page - 1) * limit).limit(limit).lean();
+  return res.json(rows.map(row => ({ ...row, product: displayProductName(row.product) })));
 }));
 
 app.get("/api/defects/export.csv", auth, asyncHandler(async (req, res) => {
@@ -1916,7 +1944,7 @@ app.get("/api/defects/export.csv", auth, asyncHandler(async (req, res) => {
     .limit(limit)
     .select("tenant_id system_id id event_id track_id status product source data_mode robot_result lane image_url timestamp")
     .lean();
-  const header = ["tenant_id", "system_id", "event_id", "track_id", "status", "product", "source", "data_mode", "robot_result", "lane", "image_url", "timestamp"];
+  const header = ["租戶編號", "機台編號", "事件編號", "追蹤編號", "檢測結果", "產品名稱", "資料來源", "資料模式", "手臂處理結果", "分流道", "瑕疵圖片", "檢測時間"];
   const csv = [
     header.map(csvCell).join(","),
     ...rows.map(row => [
@@ -1925,7 +1953,7 @@ app.get("/api/defects/export.csv", auth, asyncHandler(async (req, res) => {
       row.event_id || row.id,
       row.track_id || "",
       row.status,
-      row.product,
+      displayProductName(row.product),
       row.source || "",
       row.data_mode || "LEGACY",
       row.robot_result || "",
@@ -1935,7 +1963,7 @@ app.get("/api/defects/export.csv", auth, asyncHandler(async (req, res) => {
     ].map(csvCell).join(","))
   ].join("\r\n");
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="defects-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.setHeader("Content-Disposition", `attachment; filename="瑕疵事件紀錄-${new Date().toISOString().slice(0, 10)}.csv"`);
   return res.send(`\uFEFF${csv}`);
 }));
 
@@ -1969,7 +1997,15 @@ app.get("/api/summary", auth, asyncHandler(async (req, res) => {
   const totals = facet.totals?.[0] || { total: 0, okCount: 0, ngCount: 0, pendingCount: 0, unmatchedCount: 0 };
   const classifiedTotal = Number(totals.okCount || 0) + Number(totals.ngCount || 0);
   const byProduct = {};
-  for (const item of facet.byProduct || []) byProduct[item._id] = { total: item.total, ok: item.ok, ng: item.ng, pending: item.pending, unmatched: item.unmatched };
+  for (const item of facet.byProduct || []) {
+    const name = displayProductName(item._id);
+    const bucket = byProduct[name] ||= { total: 0, ok: 0, ng: 0, pending: 0, unmatched: 0 };
+    bucket.total += Number(item.total || 0);
+    bucket.ok += Number(item.ok || 0);
+    bucket.ng += Number(item.ng || 0);
+    bucket.pending += Number(item.pending || 0);
+    bucket.unmatched += Number(item.unmatched || 0);
+  }
   return res.json({
     total: totals.total, classifiedTotal, okCount: totals.okCount, ngCount: totals.ngCount,
     pendingCount: totals.pendingCount, unmatchedCount: totals.unmatchedCount,
@@ -1988,13 +2024,13 @@ function summarizeDefectsForAi(defects) {
   const classifiedTotal = okCount + ngCount;
   const byProduct = {}, bySystem = {};
   for (const d of defects) {
-    const p = d.product || "未分類", s = d.system_id || "未指定機台";
+    const p = displayProductName(d.product), s = d.system_id || "未指定機台";
     byProduct[p] ||= { total: 0, ok: 0, ng: 0, pending: 0, unmatched: 0, yieldRate: 0, defectRate: 0 };
     bySystem[s] ||= { total: 0, ok: 0, ng: 0, pending: 0, unmatched: 0, yieldRate: 0, defectRate: 0 };
     for (const x of [byProduct[p], bySystem[s]]) { x.total++; if (d.status === "OK") x.ok++; if (d.status === "NG") x.ng++; if (d.status === "PENDING") x.pending++; if (d.status === "UNMATCHED_DEFECT") x.unmatched++; }
   }
   for (const group of [byProduct, bySystem]) for (const x of Object.values(group)) { const classified = x.ok + x.ng; x.yieldRate = classified ? Number((x.ok / classified * 100).toFixed(1)) : 0; x.defectRate = classified ? Number((x.ng / classified * 100).toFixed(1)) : 0; }
-  return { total, classifiedTotal, okCount, ngCount, pendingCount, unmatchedCount, yieldRate: classifiedTotal ? Number((okCount / classifiedTotal * 100).toFixed(1)) : 0, defectRate: classifiedTotal ? Number((ngCount / classifiedTotal * 100).toFixed(1)) : 0, last20Ng: defects.slice(0, 20).filter(v => v.status === "NG").length, byProduct, bySystem, recent: defects.slice(0, 12).map(d => ({ time: d.timestamp, product: d.product || "未分類", status: d.status, system_id: d.system_id, event_id: d.event_id || d.id, track_id: d.track_id || "", source: d.source || "", robot_result: d.robot_result || "", lane: d.lane || "" })) };
+  return { total, classifiedTotal, okCount, ngCount, pendingCount, unmatchedCount, yieldRate: classifiedTotal ? Number((okCount / classifiedTotal * 100).toFixed(1)) : 0, defectRate: classifiedTotal ? Number((ngCount / classifiedTotal * 100).toFixed(1)) : 0, last20Ng: defects.slice(0, 20).filter(v => v.status === "NG").length, byProduct, bySystem, recent: defects.slice(0, 12).map(d => ({ time: d.timestamp, product: displayProductName(d.product), status: d.status, system_id: d.system_id, event_id: d.event_id || d.id, track_id: d.track_id || "", source: d.source || "", robot_result: d.robot_result || "", lane: d.lane || "" })) };
 }
 function buildLocalAiReply(message, summary, scope = {}) {
   const text = String(message || "").toLowerCase();
@@ -2458,7 +2494,7 @@ const normalized = normalizeDefectPayload(
         { projection: { username: 1, email: 1 } }
       );
       const products = await ProductCatalog.find({ tenant_id: systemDoc.tenant_id }).lean();
-      const classMap = new Map(products.filter(p => p.yolo_class).map(p => [p.yolo_class.toLowerCase(), p.name]));
+      const classMap = buildProductClassMap(products);
       const docs = normalized.items.map(item => ({
         tenant_id: systemDoc.tenant_id,
         user_id: owner?.username || owner?.email || "unknown",
