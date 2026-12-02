@@ -149,7 +149,7 @@ function renderReportRows() {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
 
-    cell.colSpan = 6;
+    cell.colSpan = 8;
     cell.className = "reportEmpty";
     cell.textContent = "目前沒有符合條件的資料";
 
@@ -190,6 +190,12 @@ function renderReportRows() {
       statusCell.className = "reportStatusNg";
     }
 
+    const sourceStatusCell = document.createElement("td");
+    sourceStatusCell.textContent = reportText(item.source_status || item.status) || "-";
+
+    const statusMappingCell = document.createElement("td");
+    statusMappingCell.textContent = item.status_mapping === "GOOD_TO_OK" ? "GOOD → OK" : (item.status_mapping ? "未轉換" : "舊資料");
+
     const imageCell = document.createElement("td");
 
     if (item.image_url) {
@@ -212,6 +218,8 @@ function renderReportRows() {
       idCell,
       productCell,
       statusCell,
+      sourceStatusCell,
+      statusMappingCell,
       imageCell
     );
 

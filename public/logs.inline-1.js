@@ -263,7 +263,7 @@ async function loadLogs() {
     if (filteredList.length === 0) {
       setSafeHtml(body, `
         <tr>
-          <td colspan="9" class="empty-row">目前沒有資料</td>
+          <td colspan="11" class="empty-row">目前沒有資料</td>
         </tr>
       `);
       return;
@@ -304,6 +304,14 @@ async function loadLogs() {
       statusBadge.textContent = status;
       statusCell.appendChild(statusBadge);
       tr.appendChild(statusCell);
+
+      const sourceStatusCell = document.createElement("td");
+      sourceStatusCell.textContent = item.source_status || item.status || "-";
+      tr.appendChild(sourceStatusCell);
+
+      const statusMappingCell = document.createElement("td");
+      statusMappingCell.textContent = item.status_mapping === "GOOD_TO_OK" ? "GOOD → OK" : (item.status_mapping ? "未轉換" : "舊資料");
+      tr.appendChild(statusMappingCell);
 
       const productCell = document.createElement("td");
       productCell.textContent = product;
