@@ -175,6 +175,8 @@ const defectSchema = new mongoose.Schema({
   event_id: { type: String, default: "", trim: true },
   track_id: { type: String, default: "", trim: true },
   status: { type: String, enum: ["OK", "NG", "PENDING", "UNMATCHED_DEFECT"], required: true, uppercase: true },
+  source_status: { type: String, default: "", trim: true },
+  status_mapping: { type: String, default: "", trim: true },
   product: { type: String, default: "未分類", trim: true },
   source: { type: String, default: "", trim: true },
   data_mode: { type: String, enum: ["TEST", "PRODUCTION", "LEGACY"], default: "LEGACY", index: true },
@@ -1422,6 +1424,8 @@ app.post("/api/device/inspection", deviceAuth, inspectionApiLimiter, asyncHandle
     event_id: item.event_id || item.id,
     track_id: item.track_id || "",
     status: item.status,
+    source_status: item.source_status || item.status,
+    status_mapping: item.status_mapping || "UNCHANGED",
     product: classMap.get(String(item.product).toLowerCase()) || item.product,
     source: item.source || "YOLO_HTTP_API",
     data_mode: ingestDataMode,
@@ -1439,7 +1443,8 @@ app.post("/api/device/inspection", deviceAuth, inspectionApiLimiter, asyncHandle
         event_id: doc.event_id, track_id: doc.track_id, data_mode: doc.data_mode
       },
       $set: {
-        status: doc.status, product: doc.product, source: doc.source,
+        status: doc.status, source_status: doc.source_status, status_mapping: doc.status_mapping,
+        product: doc.product, source: doc.source,
         ...(doc.robot_result ? { robot_result: doc.robot_result } : {}),
         ...(doc.lane ? { lane: doc.lane } : {}),
         ...(doc.image_url ? { image_url: doc.image_url } : {}),
@@ -1942,9 +1947,9 @@ app.get("/api/defects/export.csv", auth, asyncHandler(async (req, res) => {
   const rows = await Defect.find(query)
     .sort({ timestamp: -1 })
     .limit(limit)
-    .select("tenant_id system_id id event_id track_id status product source data_mode robot_result lane image_url timestamp")
+    .select("tenant_id system_id id event_id track_id status source_status status_mapping product source data_mode robot_result lane image_url timestamp")
     .lean();
-  const header = ["租戶編號", "機台編號", "事件編號", "追蹤編號", "檢測結果", "產品名稱", "資料來源", "資料模式", "手臂處理結果", "分流道", "瑕疵圖片", "檢測時間"];
+  const header = ["租戶編號", "機台編號", "事件編號", "追蹤編號", "網站判定", "原始判定", "判定轉換", "產品名稱", "資料來源", "資料模式", "手臂處理結果", "分流道", "瑕疵圖片", "檢測時間"];
   const csv = [
     header.map(csvCell).join(","),
     ...rows.map(row => [
@@ -1953,6 +1958,8 @@ app.get("/api/defects/export.csv", auth, asyncHandler(async (req, res) => {
       row.event_id || row.id,
       row.track_id || "",
       row.status,
+      row.source_status || row.status,
+      row.status_mapping || "LEGACY",
       displayProductName(row.product),
       row.source || "",
       row.data_mode || "LEGACY",
@@ -2509,6 +2516,8 @@ const normalized = normalizeDefectPayload(
         event_id: item.event_id || item.id,
         track_id: item.track_id || "",
         status: item.status,
+        source_status: item.source_status || item.status,
+        status_mapping: item.status_mapping || "UNCHANGED",
         product: classMap.get(String(item.product || "").toLowerCase()) || item.product,
         source: item.source || "",
         data_mode: ingestDataMode,
@@ -2535,6 +2544,8 @@ const normalized = normalizeDefectPayload(
             },
             $set: {
               status: doc.status,
+              source_status: doc.source_status,
+              status_mapping: doc.status_mapping,
               product: doc.product,
               source: doc.source,
               ...(doc.robot_result ? { robot_result: doc.robot_result } : {}),

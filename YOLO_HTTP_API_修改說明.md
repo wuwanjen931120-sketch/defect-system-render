@@ -7,3 +7,5 @@
 5. 配置步驟見 `integration/yolo_http_api/README_整合教學.md`。
 
 6. 額外將原版 `public/owner-role.html` 的 inline CSS/JS 拆成外部檔案，修正原專案既有 CSP lint/test 失敗，不變更功能。
+
+7. YOLO 上報改為本機 SQLite outbox + 背景 HTTPS worker；失敗指數退避重送。預覽影格獨立佇列，慢網路時只保留最新影格，不阻塞辨識循環。
