@@ -464,3 +464,8 @@
 @media (max-width:480px){
   .reportActions{grid-template-columns:1fr;}
 }
+
+
+.reportPagination { display:flex; align-items:center; justify-content:center; gap:14px; padding:16px 0 4px; }
+.reportPagination button:disabled { opacity:.45; cursor:not-allowed; }
+.reportExportHint { margin:8px 0 0; text-align:center; color:#8da2bd; font-size:.85rem; }

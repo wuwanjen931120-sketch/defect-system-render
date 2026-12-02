@@ -1,6 +1,9 @@
 "use strict";
 
 let reportRows = [];
+let reportPage = 1;
+let reportTotalCount = 0;
+const REPORT_PAGE_SIZE = 1000;
 const reportSystemNames = new Map();
 
 function reportText(value) {
@@ -33,10 +36,11 @@ function toIsoOrEmpty(value) {
   return date.toISOString();
 }
 
-function buildReportParams() {
+function buildReportParams({ includePage = true } = {}) {
   const params = new URLSearchParams();
 
-  params.set("limit", "1000");
+  params.set("limit", String(REPORT_PAGE_SIZE));
+  if (includePage) params.set("page", String(reportPage));
 
   const systemId =
     document.getElementById("reportSystem")?.value || "";
@@ -97,33 +101,41 @@ function filterRowsBySelectedDateRange(rows) {
   });
 }
 
-function updateReportSummary() {
-  const total = reportRows.length;
+function updateReportSummary(summary = {}) {
+  const counts = summary && typeof summary === "object" ? summary : {};
+  const total = Number(counts.total ?? reportTotalCount ?? reportRows.length) || 0;
+  const ok = Number(counts.okCount ?? reportRows.filter(row => row.status === "OK").length) || 0;
+  const ng = Number(counts.ngCount ?? reportRows.filter(row => row.status === "NG").length) || 0;
+  const pending = Number(counts.pendingCount ?? reportRows.filter(row => row.status === "PENDING").length) || 0;
+  const unmatched = Number(counts.unmatchedCount ?? reportRows.filter(row => row.status === "UNMATCHED_DEFECT").length) || 0;
+  const classified = Number(counts.classifiedTotal ?? (ok + ng)) || 0;
+  const other = Math.max(0, total - ok - ng - pending - unmatched);
+  const yieldRate = classified > 0 ? `${((ok / classified) * 100).toFixed(1)}%` : "不適用";
 
-  const ok = reportRows.filter(
-    row => row.status === "OK"
-  ).length;
+  const values = {
+    reportTotal: total,
+    reportClassified: classified,
+    reportOk: ok,
+    reportNg: ng,
+    reportPending: pending,
+    reportUnmatched: unmatched,
+    reportOther: other,
+    reportYield: yieldRate
+  };
+  for (const [id, value] of Object.entries(values)) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = String(value);
+  }
+}
 
-  const ng = reportRows.filter(
-    row => row.status === "NG"
-  ).length;
-
-  const yieldRate =
-    total > 0
-      ? ((ok / total) * 100).toFixed(1)
-      : "0.0";
-
-  document.getElementById("reportTotal").textContent =
-    String(total);
-
-  document.getElementById("reportOk").textContent =
-    String(ok);
-
-  document.getElementById("reportNg").textContent =
-    String(ng);
-
-  document.getElementById("reportYield").textContent =
-    `${yieldRate}%`;
+function updateReportPagination() {
+  const pages = Math.max(1, Math.ceil(reportTotalCount / REPORT_PAGE_SIZE));
+  const previous = document.getElementById("reportPrevPageBtn");
+  const next = document.getElementById("reportNextPageBtn");
+  const pageLabel = document.getElementById("reportPageLabel");
+  if (previous) previous.disabled = reportPage <= 1;
+  if (next) next.disabled = reportPage >= pages;
+  if (pageLabel) pageLabel.textContent = `第 ${reportPage} / ${pages} 頁`;
 }
 
 function renderReportRows() {
@@ -250,58 +262,48 @@ async function loadReportSystems() {
 }
 
 async function loadReport() {
-  const message =
-    document.getElementById("reportResultMessage");
-
-  if (message) {
-    message.textContent = "正在查詢資料...";
-  }
+  const message = document.getElementById("reportResultMessage");
+  if (message) message.textContent = "正在查詢資料...";
 
   try {
     const params = buildReportParams();
+    const summaryParams = buildReportParams({ includePage: false });
+    const [rowsResponse, summaryResponse] = await Promise.all([
+      fetch(`/api/defects?${params.toString()}`, {
+        credentials: "same-origin", cache: "no-store"
+      }),
+      fetch(`/api/summary?${summaryParams.toString()}`, {
+        credentials: "same-origin", cache: "no-store"
+      })
+    ]);
 
-    const response = await fetch(
-      `/api/defects?${params.toString()}`,
-      {
-        credentials: "same-origin",
-        cache: "no-store"
-      }
-    );
-
-    if (response.status === 401) {
+    if (rowsResponse.status === 401 || summaryResponse.status === 401) {
       window.location.href = "login.html";
       return;
     }
+    const rowsData = await rowsResponse.json();
+    const summaryData = await summaryResponse.json();
+    if (!rowsResponse.ok) throw new Error(rowsData?.message || "報表明細查詢失敗");
+    if (!summaryResponse.ok) throw new Error(summaryData?.message || "報表統計查詢失敗");
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(
-        data?.message || "報表資料查詢失敗"
-      );
-    }
-
-    reportRows = filterRowsBySelectedDateRange(
-      Array.isArray(data) ? data : []
-    );
-
-    updateReportSummary();
+    reportRows = Array.isArray(rowsData) ? rowsData : [];
+    reportTotalCount = Number(rowsResponse.headers.get("X-Total-Count")) || reportRows.length;
+    updateReportSummary(summaryData);
     renderReportRows();
+    updateReportPagination();
 
+    const first = reportTotalCount ? ((reportPage - 1) * REPORT_PAGE_SIZE + 1) : 0;
+    const last = Math.min(reportPage * REPORT_PAGE_SIZE, reportTotalCount);
     if (message) {
-      message.textContent =
-        `目前顯示 ${reportRows.length} 筆資料。`;
+      message.textContent = `顯示第 ${first}–${last} 筆，共 ${reportTotalCount} 筆；統計依全部符合條件資料計算。`;
     }
   } catch (error) {
     reportRows = [];
-
-    updateReportSummary();
+    reportTotalCount = 0;
+    updateReportSummary({ total: 0, okCount: 0, ngCount: 0, pendingCount: 0, unmatchedCount: 0, classifiedTotal: 0 });
     renderReportRows();
-
-    if (message) {
-      message.textContent =
-        error.message || "報表資料查詢失敗";
-    }
+    updateReportPagination();
+    if (message) message.textContent = error.message || "報表資料查詢失敗";
   }
 }
 
@@ -358,6 +360,7 @@ async function exportReportCsv() {
 }
 
 function resetReportFilters() {
+  reportPage = 1;
   document.getElementById("reportDateFrom").value = "";
   document.getElementById("reportDateTo").value = "";
   document.getElementById("reportSystem").value = "";
@@ -379,7 +382,14 @@ function printReport() {
 document.addEventListener("DOMContentLoaded", async () => {
   document
     .getElementById("reportSearchBtn")
-    ?.addEventListener("click", loadReport);
+    ?.addEventListener("click", () => { reportPage = 1; loadReport(); });
+
+  document.getElementById("reportPrevPageBtn")?.addEventListener("click", () => {
+    if (reportPage > 1) { reportPage -= 1; loadReport(); }
+  });
+  document.getElementById("reportNextPageBtn")?.addEventListener("click", () => {
+    if (reportPage < Math.ceil(reportTotalCount / REPORT_PAGE_SIZE)) { reportPage += 1; loadReport(); }
+  });
 
   document
     .getElementById("reportResetBtn")

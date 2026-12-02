@@ -174,6 +174,11 @@
           </div>
 
           <div class="reportSummaryCard">
+            <span>已判定（OK＋NG）</span>
+            <strong id="reportClassified">0</strong>
+          </div>
+
+          <div class="reportSummaryCard">
             <span>OK</span>
             <strong id="reportOk">0</strong>
           </div>
@@ -184,8 +189,23 @@
           </div>
 
           <div class="reportSummaryCard">
-            <span>良率</span>
-            <strong id="reportYield">0.0%</strong>
+            <span>待判</span>
+            <strong id="reportPending">0</strong>
+          </div>
+
+          <div class="reportSummaryCard">
+            <span>未配對瑕疵</span>
+            <strong id="reportUnmatched">0</strong>
+          </div>
+
+          <div class="reportSummaryCard">
+            <span>其他／未分類</span>
+            <strong id="reportOther">0</strong>
+          </div>
+
+          <div class="reportSummaryCard">
+            <span>良率（OK ÷ 已判定）</span>
+            <strong id="reportYield">不適用</strong>
           </div>
 
         </section>
@@ -227,6 +247,13 @@
             </table>
 
           </div>
+
+          <div class="reportPagination" aria-label="報表分頁">
+            <button class="btn" id="reportPrevPageBtn" type="button" disabled>上一頁</button>
+            <span id="reportPageLabel">第 1 / 1 頁</span>
+            <button class="btn" id="reportNextPageBtn" type="button" disabled>下一頁</button>
+          </div>
+          <p class="reportExportHint">頁面統計涵蓋全部符合條件的資料；CSV 匯出最多 10,000 筆。</p>
 
         </section>
 
