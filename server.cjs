@@ -1963,7 +1963,13 @@ app.get("/api/defects/export.csv", auth, asyncHandler(async (req, res) => {
     ].map(csvCell).join(","))
   ].join("\r\n");
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="瑕疵事件紀錄-${new Date().toISOString().slice(0, 10)}.csv"`);
+  const exportDate = new Date().toISOString().slice(0, 10);
+  const downloadName = `瑕疵事件紀錄-${exportDate}.csv`;
+  const asciiDownloadName = `defect-events-${exportDate}.csv`;
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="${asciiDownloadName}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`
+  );
   return res.send(`\uFEFF${csv}`);
 }));
 
